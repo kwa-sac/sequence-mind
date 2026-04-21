@@ -1,45 +1,47 @@
 "use client";
 import { useState } from "react";
-import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-interface Card {
-  id: string;
-  title: string;
-  color: string;
-  equation: string;
-  why: string;
-  when: string;
-  realWorld: string;
-}
-
-const CARDS: Card[] = [
+const CARDS = [
   {
-    id: "rnn",
-    title: "SimpleRNN",
-    color: "#EF4444",
-    equation: "h_t = tanh(W_h · h_{t-1} + W_x · x_t + b)",
-    why: "Gradient vanishes because it's multiplied by W_h^T at every timestep. After 40 steps: W_h^40 → 0 (if |eigenvalues| < 1) or ∞ (if > 1). The model literally forgets.",
-    when: "Short sequences (< 20 chars), simple repeating patterns. Song lyrics, basic autocomplete. Fast — 3× fewer params than LSTM.",
-    realWorld: "Early phone keyboards (pre-2015), simple autocomplete, sentiment analysis on short reviews.",
+    id: "rnn", title: "SimpleRNN", subtitle: "The original sequence model",
+    color: "#FF4D6D",
+    equation: "hₜ = tanh(Wₕ · hₜ₋₁ + Wₓ · xₜ + b)",
+    problem: "Gradient vanishes. At each step the gradient is multiplied by Wₕᵀ. Over 40 timesteps: if |eigenvalues| < 1, it collapses to zero. The model literally cannot remember what happened 15+ characters ago.",
+    strength: "Fast — fewest parameters. Works well on short sequences and simple repeating patterns like structured verse or templated text.",
+    tradeoff: "Memory depth: ~10–15 chars. Beyond that, context is lost.",
+    deployments: [
+      { usecase: "Short-sequence autocomplete", note: "Fast inference, low latency" },
+      { usecase: "Keystroke prediction (simple)", note: "Sufficient for 1-word context" },
+      { usecase: "Real-time sensor classification", note: "CPU-friendly" },
+    ],
   },
   {
-    id: "lstm",
-    title: "LSTM",
-    color: "#8B5CF6",
-    equation: "f_t = σ(W_f·[h_{t-1},x_t]+b_f) · i_t = σ(W_i·[h_{t-1},x_t]+b_i) · C_t = f_t⊙C_{t-1} + i_t⊙tanh(W_C·[h_{t-1},x_t]+b_C)",
-    why: "Cell state C_t is updated additively (addition, not multiplication). Gradient flows through the additive highway without decay. Gates learn what to keep and what to forget explicitly.",
-    when: "Long sequences, complex dependencies, when accuracy matters more than speed. Email completion, code generation, speech recognition.",
-    realWorld: "Gmail Smart Compose, DeepLog (log anomaly detection), early Google Translate, DeepSpeech.",
+    id: "lstm", title: "LSTM", subtitle: "Long Short-Term Memory (1997)",
+    color: "#818CF8",
+    equation: "fₜ=σ(Wf·[hₜ₋₁,xₜ]+bf) · Cₜ=fₜ⊙Cₜ₋₁+iₜ⊙tanh(Wc·[hₜ₋₁,xₜ]+bc) · hₜ=oₜ⊙tanh(Cₜ)",
+    problem: "RNN's vanishing gradient. The solution: a persistent cell state Cₜ updated additively (not multiplicatively). Gradients flow through this highway without decay — the model can remember across hundreds of steps.",
+    strength: "Best at long-range dependencies. Subject-verb agreement across 50+ words, nested code structures, complex clause relationships. The 4 gate matrices are expensive but pay off on complex corpora.",
+    tradeoff: "4× more parameters than RNN. Training is slower. Often overkill for simple patterns.",
+    deployments: [
+      { usecase: "Email & document completion", note: "Long-context coherence" },
+      { usecase: "Code generation (character-level)", note: "Indent/structure memory" },
+      { usecase: "Log anomaly detection", note: "Sequential pattern memory" },
+    ],
   },
   {
-    id: "gru",
-    title: "GRU",
-    color: "#14B8A6",
-    equation: "z_t = σ(W_z·[h_{t-1},x_t]) · r_t = σ(W_r·[h_{t-1},x_t]) · h_t = (1-z_t)⊙h_{t-1} + z_t⊙tanh(W·[r_t⊙h_{t-1},x_t])",
-    why: "Merges cell state into hidden state. Update gate z_t decides how much past to keep — same idea as LSTM's forget+input gates combined. 33% fewer parameters → trains faster, same accuracy on most tasks.",
-    when: "Mobile, real-time, small corpus, when latency matters. GRU trains ~30% faster than LSTM with comparable coherence.",
-    realWorld: "SwiftKey keyboard (GRU, on-device), Mozilla DeepSpeech v2, music generation, anomaly detection in IoT.",
+    id: "gru", title: "GRU", subtitle: "Gated Recurrent Unit (2014)",
+    color: "#2DD4BF",
+    equation: "zₜ=σ(Wz·[hₜ₋₁,xₜ]) · rₜ=σ(Wr·[hₜ₋₁,xₜ]) · hₜ=(1−zₜ)⊙hₜ₋₁+zₜ⊙tanh(W·[rₜ⊙hₜ₋₁,xₜ])",
+    problem: "LSTM's complexity. GRU merges cell state and hidden state into one — the update gate zₜ decides how much past to keep (replaces forget + input gate). Result: same expressive power, 33% fewer parameters.",
+    strength: "Trains ~30% faster than LSTM. Matches LSTM accuracy on most character-level tasks. Preferred when compute budget is limited or real-time inference is required.",
+    tradeoff: "Slightly less capacity on very long sequences (>100 steps). The merged state can be limiting for deeply nested structure.",
+    deployments: [
+      { usecase: "On-device keyboard prediction", note: "Low latency, mobile-friendly" },
+      { usecase: "Speech-to-text decoding", note: "Real-time constraint" },
+      { usecase: "IoT anomaly detection", note: "Edge compute friendly" },
+    ],
   },
 ];
 
@@ -47,94 +49,89 @@ export default function EducationSection() {
   const [open, setOpen] = useState<string | null>(null);
 
   return (
-    <div className="flex flex-col gap-3">
-      <h2 className="font-display text-base font-semibold text-[var(--text-primary)] tracking-wide uppercase">
-        04 — Architecture Deep Dive
-      </h2>
-      <p className="text-[var(--text-secondary)] text-xs">
-        Click any card to expand the math and intuition behind each architecture.
-      </p>
-
-      {CARDS.map((card) => (
-        <div
-          key={card.id}
-          className="rounded-lg border overflow-hidden"
-          style={{
-            borderColor: open === card.id ? card.color : "var(--border)",
-            background: "var(--surface)",
-          }}
-        >
-          <button
-            onClick={() => setOpen(open === card.id ? null : card.id)}
-            className="w-full flex items-center justify-between px-4 py-3 text-left"
-          >
-            <span className="font-display text-sm font-semibold" style={{ color: card.color }}>
-              {card.title}
-            </span>
-            <ChevronDown
-              className={cn(
-                "w-4 h-4 transition-transform duration-200",
-                open === card.id && "rotate-180"
-              )}
-              style={{ color: card.color }}
-            />
-          </button>
-
-          {open === card.id && (
-            <div className="px-4 pb-4 flex flex-col gap-4 border-t border-[var(--border)]">
-              {/* Equation */}
-              <div className="mt-3 p-3 rounded font-mono text-xs leading-relaxed break-all"
-                style={{ background: "var(--surface-2)", color: card.color }}>
-                {card.equation}
-              </div>
-
-              {/* Why */}
-              <div>
-                <p className="text-[10px] font-mono uppercase text-[var(--text-tertiary)] mb-1">
-                  Why it works (or doesn't)
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{card.why}</p>
-              </div>
-
-              {/* When to use */}
-              <div>
-                <p className="text-[10px] font-mono uppercase text-[var(--text-tertiary)] mb-1">
-                  When to use
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{card.when}</p>
-              </div>
-
-              {/* Real world */}
-              <div>
-                <p className="text-[10px] font-mono uppercase text-[var(--text-tertiary)] mb-1">
-                  Real-world deployments
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{card.realWorld}</p>
-              </div>
-            </div>
-          )}
-        </div>
-      ))}
-
-      {/* Deployment map */}
-      <div className="rounded-lg border border-[var(--border)] p-4 mt-2" style={{ background: "var(--surface)" }}>
-        <p className="text-[10px] font-mono uppercase text-[var(--text-tertiary)] mb-3">
-          Real-World Deployment Map
+    <div className="flex flex-col gap-6">
+      <div>
+        <div className="text-xs font-mono mb-1 uppercase tracking-wider" style={{ color: "var(--text-3)" }}>Architecture Deep Dive</div>
+        <h2 className="font-display text-xl font-semibold" style={{ color: "var(--text-1)" }}>
+          Why Do They Behave Differently?
+        </h2>
+        <p className="text-sm mt-1" style={{ color: "var(--text-2)" }}>
+          The math behind what you just observed. Click any architecture to expand.
         </p>
-        <div className="grid grid-cols-2 gap-3 text-xs">
-          {[
-            { app: "SwiftKey", arch: "GRU", use: "Mobile keyboard", color: "#14B8A6" },
-            { app: "Gmail Smart Compose", arch: "LSTM", use: "Email completion", color: "#8B5CF6" },
-            { app: "DeepSpeech", arch: "GRU", use: "Speech recognition", color: "#14B8A6" },
-            { app: "DeepLog", arch: "LSTM", use: "Log anomaly detection", color: "#8B5CF6" },
-          ].map(({ app, arch, use, color }) => (
-            <div key={app} className="flex flex-col gap-0.5 p-2 rounded" style={{ background: "var(--surface-2)" }}>
-              <span className="font-display text-[11px] font-semibold text-[var(--text-primary)]">{app}</span>
-              <span className="font-mono text-[10px]" style={{ color }}>{arch}</span>
-              <span className="text-[10px] text-[var(--text-tertiary)]">{use}</span>
-            </div>
-          ))}
-        </div>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {CARDS.map((card) => (
+          <div
+            key={card.id}
+            className="rounded-2xl overflow-hidden transition-all duration-200"
+            style={{
+              background: "var(--surface)",
+              border: `1px solid ${open === card.id ? card.color + "55" : "var(--border)"}`,
+              boxShadow: open === card.id ? `0 0 24px ${card.color}18` : "none",
+            }}
+          >
+            {/* Accordion header */}
+            <button
+              onClick={() => setOpen(open === card.id ? null : card.id)}
+              className="w-full flex items-center justify-between px-5 py-4 text-left"
+            >
+              <div className="flex items-center gap-4">
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center font-display text-base font-bold shrink-0"
+                  style={{ background: `${card.color}18`, color: card.color, border: `1px solid ${card.color}33` }}
+                >
+                  {card.title[0]}
+                </div>
+                <div>
+                  <div className="font-display text-sm font-semibold" style={{ color: card.color }}>{card.title}</div>
+                  <div className="text-xs mt-0.5" style={{ color: "var(--text-3)" }}>{card.subtitle}</div>
+                </div>
+              </div>
+              <ChevronDown
+                className={cn("w-4 h-4 shrink-0 transition-transform duration-200", open === card.id && "rotate-180")}
+                style={{ color: card.color }}
+              />
+            </button>
+
+            {open === card.id && (
+              <div className="px-5 pb-5 flex flex-col gap-5" style={{ borderTop: "1px solid var(--border)" }}>
+                {/* Equation */}
+                <div className="mt-4 p-4 rounded-xl font-mono text-[11px] leading-relaxed break-all" style={{ background: "rgba(0,0,0,0.25)", color: card.color, border: `1px solid ${card.color}22` }}>
+                  {card.equation}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-3 rounded-xl" style={{ background: "rgba(248,113,113,0.06)", border: "1px solid rgba(248,113,113,0.15)" }}>
+                    <p className="text-[9px] font-mono uppercase tracking-wider mb-1.5" style={{ color: "var(--error)" }}>The Problem It Solves</p>
+                    <p className="text-xs leading-relaxed" style={{ color: "var(--text-2)" }}>{card.problem}</p>
+                  </div>
+                  <div className="p-3 rounded-xl" style={{ background: "rgba(52,211,153,0.06)", border: "1px solid rgba(52,211,153,0.15)" }}>
+                    <p className="text-[9px] font-mono uppercase tracking-wider mb-1.5" style={{ color: "var(--success)" }}>Strength</p>
+                    <p className="text-xs leading-relaxed" style={{ color: "var(--text-2)" }}>{card.strength}</p>
+                  </div>
+                  <div className="p-3 rounded-xl" style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.15)" }}>
+                    <p className="text-[9px] font-mono uppercase tracking-wider mb-1.5" style={{ color: "var(--warn)" }}>Tradeoff</p>
+                    <p className="text-xs leading-relaxed" style={{ color: "var(--text-2)" }}>{card.tradeoff}</p>
+                  </div>
+                </div>
+
+                {/* Deployments — generic, no brand names */}
+                <div>
+                  <p className="text-[9px] font-mono uppercase tracking-wider mb-2.5" style={{ color: "var(--text-3)" }}>Where This Architecture Is Used In Production</p>
+                  <div className="flex flex-col gap-2">
+                    {card.deployments.map((d, i) => (
+                      <div key={i} className="flex items-center justify-between px-3 py-2 rounded-lg" style={{ background: `${card.color}0a`, border: `1px solid ${card.color}1a` }}>
+                        <span className="text-xs font-semibold" style={{ color: "var(--text-1)" }}>{d.usecase}</span>
+                        <span className="text-[10px] font-mono" style={{ color: "var(--text-3)" }}>{d.note}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -6,13 +6,13 @@ import TrainingCard from "@/components/TrainingCard";
 import LossCurve from "@/components/LossCurve";
 import GenerationPanel from "@/components/GenerationPanel";
 import ReportCard from "@/components/ReportCard";
-import HyperparamPanel, { Hyperparams } from "@/components/HyperparamPanel";
 import EducationSection from "@/components/EducationSection";
+import ThemeToggle from "@/components/ThemeToggle";
 import { encodeDataset } from "@/lib/tokenizer";
 import { buildModel, disposeModel, ModelType } from "@/lib/models";
 import { trainModel, TrainingMetrics } from "@/lib/trainer";
 import { detectDeviceTier, detectDeviceTierAsync, DeviceTier, MODEL_COLORS, MODEL_LABELS } from "@/lib/utils";
-import { Brain, Square } from "lucide-react";
+import { Brain, RotateCcw, Cpu } from "lucide-react";
 
 type AppPhase = "input" | "training" | "done";
 type ModelStatus = "idle" | "training" | "done" | "cancelled";
@@ -27,69 +27,46 @@ interface ModelState {
 
 const MODEL_TYPES: ModelType[] = ["rnn", "lstm", "gru"];
 
-const DEFAULT_PARAMS: Hyperparams = {
-  seqLen: 40,
-  hiddenUnits: 128,
-  learningRate: 0.01,
-  epochs: 50,
-};
-
 export default function Home() {
   const [phase, setPhase] = useState<AppPhase>("input");
-  const [params, setParams] = useState<Hyperparams>(DEFAULT_PARAMS);
-  const [corpus, setCorpus] = useState<string>("");
   const [deviceTier, setDeviceTier] = useState<DeviceTier>(() => detectDeviceTier());
-
-  useEffect(() => {
-    detectDeviceTierAsync().then(setDeviceTier);
-  }, []);
+  const [vocabRef, setVocabRef] = useState<any>(null);
 
   const modelsRef = useRef<Partial<Record<ModelType, tf.LayersModel>>>({});
   const cancelRef = useRef(false);
 
   const [modelStates, setModelStates] = useState<Record<ModelType, ModelState>>({
-    rnn: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
+    rnn:  { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
     lstm: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
-    gru: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
+    gru:  { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
   });
 
-  // Vocab derived from corpus after encoding
-  const [vocabRef, setVocabRef] = useState<any>(null);
+  useEffect(() => {
+    detectDeviceTierAsync().then(setDeviceTier);
+  }, []);
 
   async function handleTrain(text: string) {
-    // Dispose old models
     MODEL_TYPES.forEach((t) => disposeModel(modelsRef.current[t] ?? null));
     modelsRef.current = {};
     cancelRef.current = false;
 
-    setCorpus(text);
-
-    // Adapt to device
-    const adapted: Hyperparams = {
-      ...params,
-      hiddenUnits: deviceTier.hiddenUnits,
-      epochs: deviceTier.epochs,
-    };
-
-    const dataset = encodeDataset(text, adapted.seqLen);
+    const dataset = encodeDataset(text, 40);
     setVocabRef(dataset.vocab);
 
     if (dataset.numSamples < 50) {
-      alert("Not enough training sequences. Use longer text or shorter sequence length.");
+      alert("Not enough data. Use longer text.");
       return;
     }
 
-    // Build all three models
-    const modelConfig = {
-      seqLen: adapted.seqLen,
+    const cfg = {
+      seqLen: 40,
       vocabSize: dataset.vocab.size,
-      hiddenUnits: adapted.hiddenUnits,
-      learningRate: adapted.learningRate,
+      hiddenUnits: deviceTier.hiddenUnits,
+      learningRate: 0.01,
     };
 
     for (const type of MODEL_TYPES) {
-      const model = buildModel(type, modelConfig);
-      modelsRef.current[type] = model;
+      modelsRef.current[type] = buildModel(type, cfg);
     }
 
     const paramCounts = Object.fromEntries(
@@ -98,30 +75,23 @@ export default function Home() {
 
     setPhase("training");
     setModelStates({
-      rnn: { metrics: [], status: "training", paramCount: paramCounts.rnn, trainStartMs: Date.now(), trainTimeMs: 0 },
+      rnn:  { metrics: [], status: "training", paramCount: paramCounts.rnn,  trainStartMs: Date.now(), trainTimeMs: 0 },
       lstm: { metrics: [], status: "training", paramCount: paramCounts.lstm, trainStartMs: Date.now(), trainTimeMs: 0 },
-      gru: { metrics: [], status: "training", paramCount: paramCounts.gru, trainStartMs: Date.now(), trainTimeMs: 0 },
+      gru:  { metrics: [], status: "training", paramCount: paramCounts.gru,  trainStartMs: Date.now(), trainTimeMs: 0 },
     });
 
-    // Yield to React so it can paint the training UI before TF.js locks the thread
     await tf.nextFrame();
     await tf.nextFrame();
 
     const t0 = Date.now();
 
-    // Interleaved training: run each model concurrently but each yields with tf.nextFrame
     await Promise.all(
-      MODEL_TYPES.map((type) => {
-        const model = modelsRef.current[type]!;
-        return trainModel(
-          model,
+      MODEL_TYPES.map((type) =>
+        trainModel(
+          modelsRef.current[type]!,
           type,
           dataset,
-          {
-            epochs: adapted.epochs,
-            batchSize: deviceTier.batchSize,
-            cancelled: () => cancelRef.current,
-          },
+          { epochs: deviceTier.epochs, batchSize: deviceTier.batchSize, cancelled: () => cancelRef.current },
           (t, metrics) => {
             setModelStates((prev) => ({
               ...prev,
@@ -131,15 +101,11 @@ export default function Home() {
           (t) => {
             setModelStates((prev) => ({
               ...prev,
-              [t]: {
-                ...prev[t],
-                status: cancelRef.current ? "cancelled" : "done",
-                trainTimeMs: Date.now() - t0,
-              },
+              [t]: { ...prev[t], status: cancelRef.current ? "cancelled" : "done", trainTimeMs: Date.now() - t0 },
             }));
           }
-        );
-      })
+        )
+      )
     );
 
     setPhase("done");
@@ -157,9 +123,9 @@ export default function Home() {
     setPhase("input");
     setVocabRef(null);
     setModelStates({
-      rnn: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
+      rnn:  { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
       lstm: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
-      gru: { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
+      gru:  { metrics: [], status: "idle", paramCount: 0, trainStartMs: 0, trainTimeMs: 0 },
     });
   }
 
@@ -170,101 +136,136 @@ export default function Home() {
   const isTraining = phase === "training";
 
   return (
-    <div className="relative z-10 min-h-screen flex flex-col">
-      {/* Nav */}
-      <nav className="border-b border-[var(--border)] px-6 py-4 flex items-center justify-between sticky top-0 z-20"
-        style={{ background: "rgba(10,10,15,0.9)", backdropFilter: "blur(12px)" }}>
-        <div className="flex items-center gap-3">
-          <Brain className="w-5 h-5 text-[var(--lstm)]" />
-          <span className="font-display font-semibold text-base tracking-wide text-[var(--text-primary)]">
-            Sequence Mind
-          </span>
-          <span className="hidden sm:block text-[var(--text-tertiary)] text-xs font-mono">
-            RNN · LSTM · GRU
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span
-            className="text-[10px] font-mono px-2 py-1 rounded border"
-            style={{ color: "#10B981", borderColor: "#10B98133", background: "#10B98111" }}
-          >
-            {deviceTier.label}
-          </span>
-          {phase !== "input" && (
-            <button
-              onClick={handleReset}
-              className="text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] px-3 py-1 rounded transition-colors"
-            >
-              Reset
-            </button>
-          )}
-        </div>
-      </nav>
+    <>
+      {/* ── Aurora background ── */}
+      <div className="aurora" aria-hidden>
+        <div className="aurora-orb orb-1" />
+        <div className="aurora-orb orb-2" />
+        <div className="aurora-orb orb-3" />
+        <div className="aurora-orb orb-4" />
+      </div>
 
-      {/* Hero */}
-      {phase === "input" && (
-        <div className="text-center py-16 px-6">
-          <h1 className="font-display text-4xl sm:text-5xl font-bold text-[var(--text-primary)] mb-4 leading-tight">
-            Watch Three AI Architectures<br />
-            <span className="text-[var(--lstm)]">Race to Learn</span> Your Text
-          </h1>
-          <p className="text-[var(--text-secondary)] text-base max-w-xl mx-auto">
-            The exact technology behind SwiftKey — live in your browser.
-            Paste any text, train RNN, LSTM, and GRU simultaneously,
-            watch their differences emerge in real time.
-          </p>
-          <div className="flex justify-center gap-6 mt-6">
-            {MODEL_TYPES.map((t) => (
-              <div key={t} className="flex items-center gap-1.5">
-                <div className="w-2 h-2 rounded-full" style={{ background: MODEL_COLORS[t] }} />
-                <span className="text-xs font-mono" style={{ color: MODEL_COLORS[t] }}>
-                  {MODEL_LABELS[t]}
-                </span>
-              </div>
-            ))}
+      <div className="relative z-10 min-h-screen flex flex-col">
+        {/* ── Nav ── */}
+        <nav className="glass-nav sticky top-0 z-50 px-6 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--lstm-a)", border: "1px solid var(--lstm-glow)" }}>
+              <Brain className="w-4 h-4" style={{ color: "var(--lstm)" }} />
+            </div>
+            <span className="font-display font-semibold text-sm tracking-wider" style={{ color: "var(--text-1)" }}>
+              Sequence Mind
+            </span>
+            <span className="hidden sm:block text-xs font-mono px-2 py-0.5 rounded" style={{ color: "var(--text-3)", background: "var(--surface)", border: "1px solid var(--border)" }}>
+              v1.0
+            </span>
           </div>
-        </div>
-      )}
 
-      {/* Main layout */}
-      <div className="flex flex-1 max-w-7xl mx-auto w-full px-4 pb-16 gap-6">
-        {/* Control rail */}
-        <aside className="hidden lg:flex flex-col w-80 shrink-0 gap-6 sticky top-20 h-fit">
-          <HyperparamPanel
-            params={params}
-            onChange={setParams}
-            disabled={isTraining}
-          />
-        </aside>
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-sm text-xs font-mono" style={{ color: deviceTier.label.includes("CPU") ? "var(--warn)" : "var(--success)" }}>
+              <Cpu className="w-3 h-3" />
+              {deviceTier.label}
+            </div>
 
-        {/* Stage */}
-        <main className="flex-1 flex flex-col gap-8">
-          {/* Phase 1: Input */}
-          <section
-            className="rounded-xl border p-6"
-            style={{ borderColor: "var(--border)", background: "var(--surface)" }}
-          >
-            <InputPanel onSubmit={handleTrain} disabled={isTraining} />
-          </section>
+            {phase !== "input" && (
+              <button
+                onClick={handleReset}
+                className="glass-sm flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono transition-all hover:scale-105 active:scale-95"
+                style={{ color: "var(--text-2)" }}
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            )}
 
-          {/* Phase 2: Training */}
+            <ThemeToggle />
+          </div>
+        </nav>
+
+        {/* ── Main ── */}
+        <main className="flex-1 flex flex-col items-center px-4 pb-20">
+
+          {/* ── PHASE 1: INPUT ── */}
+          {phase === "input" && (
+            <>
+              {/* Hero */}
+              <div className="flex flex-col items-center text-center pt-20 pb-12 max-w-2xl mx-auto">
+                {/* Badge */}
+                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full mb-8 text-xs font-mono glass" style={{ color: "var(--text-2)", border: "1px solid var(--border)" }}>
+                  <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: "var(--gru)" }} />
+                  Trains entirely in your browser · No data leaves your device
+                </div>
+
+                <h1 className="font-display text-4xl sm:text-5xl font-bold mb-5 leading-[1.1] gradient-text-hero">
+                  Three Architectures.<br />One Text. Watch Them Compete.
+                </h1>
+
+                <p className="text-base mb-10" style={{ color: "var(--text-2)", lineHeight: 1.7 }}>
+                  Paste any text. Three sequence models train simultaneously in your browser.
+                  Watch their loss curves diverge, see gate activations light up, compare
+                  generated completions side by side — and understand intuitively why
+                  one architecture outperforms another.
+                </p>
+
+                {/* 3-step pills */}
+                <div className="flex items-center gap-2 flex-wrap justify-center">
+                  {[
+                    { n: "01", label: "Paste Text", color: "var(--rnn)" },
+                    { n: "02", label: "Train Models", color: "var(--lstm)" },
+                    { n: "03", label: "Compare Output", color: "var(--gru)" },
+                  ].map((step, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 px-4 py-2 rounded-full glass text-xs font-mono" style={{ border: `1px solid ${step.color}44`, color: step.color }}>
+                        <span className="font-bold">{step.n}</span>
+                        <span style={{ color: "var(--text-2)" }}>{step.label}</span>
+                      </div>
+                      {i < 2 && <div className="w-6 h-px" style={{ background: "var(--border)" }} />}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Model badges */}
+                <div className="flex gap-3 mt-8">
+                  {MODEL_TYPES.map((t) => (
+                    <div key={t} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-sm text-xs font-mono" style={{ color: MODEL_COLORS[t], border: `1px solid ${MODEL_COLORS[t]}33` }}>
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: MODEL_COLORS[t] }} />
+                      {MODEL_LABELS[t]}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Input card */}
+              <div className="w-full max-w-2xl">
+                <div className="glass p-6 sm:p-8">
+                  <InputPanel onSubmit={handleTrain} disabled={false} />
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ── PHASE 2: TRAINING ── */}
           {phase !== "input" && (
-            <section className="flex flex-col gap-4">
+            <div className="w-full max-w-5xl pt-8 flex flex-col gap-6">
+              {/* Section header */}
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-[var(--text-primary)] tracking-wide uppercase">
-                  02 — Training
-                </h2>
+                <div>
+                  <div className="text-xs font-mono mb-1" style={{ color: "var(--text-3)" }}>STEP 02 OF 03</div>
+                  <h2 className="font-display text-xl font-semibold" style={{ color: "var(--text-1)" }}>
+                    {isTraining ? "Training in Progress" : "Training Complete"}
+                  </h2>
+                </div>
                 {isTraining && (
                   <button
                     onClick={handleCancel}
-                    className="flex items-center gap-1.5 text-[var(--error)] text-xs font-mono border border-[var(--error)] px-3 py-1.5 rounded hover:bg-[var(--rnn-dim)] transition-colors"
+                    className="glass-sm px-4 py-2 text-xs font-mono transition-all hover:scale-105"
+                    style={{ color: "var(--error)", border: "1px solid var(--error)44" }}
                   >
-                    <Square className="w-3 h-3" /> Stop
+                    Stop Training
                   </button>
                 )}
               </div>
 
-              {/* 3-col training cards */}
+              {/* Bento grid — 3 model cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {MODEL_TYPES.map((type) => (
                   <TrainingCard
@@ -278,18 +279,15 @@ export default function Home() {
                 ))}
               </div>
 
-              {/* Battle loss curve */}
-              <div
-                className="rounded-xl border p-5"
-                style={{ borderColor: "var(--border)", background: "var(--surface)" }}
-              >
+              {/* Loss curve — full width */}
+              <div className="glass p-6">
                 <LossCurve
                   models={MODEL_TYPES.map((t) => ({ type: t, metrics: modelStates[t].metrics }))}
                   totalEpochs={deviceTier.epochs}
                 />
               </div>
 
-              {/* Report card (after training) */}
+              {/* Report card — after done */}
               {phase === "done" && (
                 <ReportCard
                   models={MODEL_TYPES.map((t) => ({
@@ -301,40 +299,45 @@ export default function Home() {
                   }))}
                 />
               )}
-            </section>
+            </div>
           )}
 
-          {/* Phase 3: Generation */}
+          {/* ── PHASE 3: GENERATION ── */}
           {phase === "done" && vocabRef && modelBundles.length > 0 && (
-            <section
-              className="rounded-xl border p-6"
-              style={{ borderColor: "var(--border)", background: "var(--surface)" }}
-            >
-              <GenerationPanel
-                models={modelBundles}
-                vocab={vocabRef}
-                seqLen={params.seqLen}
-                hiddenUnits={deviceTier.hiddenUnits}
-              />
-            </section>
+            <div className="w-full max-w-5xl pt-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div>
+                  <div className="text-xs font-mono mb-1" style={{ color: "var(--text-3)" }}>STEP 03 OF 03</div>
+                  <h2 className="font-display text-xl font-semibold" style={{ color: "var(--text-1)" }}>Generate & Compare</h2>
+                </div>
+              </div>
+              <div className="glass p-6">
+                <GenerationPanel
+                  models={modelBundles}
+                  vocab={vocabRef}
+                  seqLen={40}
+                  hiddenUnits={deviceTier.hiddenUnits}
+                />
+              </div>
+            </div>
           )}
 
-          {/* Phase 4: Education */}
-          <section
-            className="rounded-xl border p-6"
-            style={{ borderColor: "var(--border)", background: "var(--surface)" }}
-          >
-            <EducationSection />
-          </section>
-        </main>
-      </div>
+          {/* ── EDUCATION ── */}
+          <div className="w-full max-w-5xl pt-10">
+            <div className="glass p-6 sm:p-8">
+              <EducationSection />
+            </div>
+          </div>
 
-      {/* Footer */}
-      <footer className="border-t border-[var(--border)] py-6 px-6 text-center">
-        <p className="text-[var(--text-tertiary)] text-xs font-mono">
-          Sequence Mind · Built with TensorFlow.js · Trains entirely in your browser · No data leaves your device
-        </p>
-      </footer>
-    </div>
+        </main>
+
+        {/* ── Footer ── */}
+        <footer className="text-center py-8 px-6" style={{ borderTop: "1px solid var(--border)" }}>
+          <p className="text-xs font-mono" style={{ color: "var(--text-3)" }}>
+            Sequence Mind · TensorFlow.js · Trains in browser · Zero server · Zero data collection
+          </p>
+        </footer>
+      </div>
+    </>
   );
 }
